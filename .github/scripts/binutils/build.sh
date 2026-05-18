@@ -41,6 +41,7 @@ if [[ "$RUN_CONFIG" = 1 ]] || [[ ! -f "$BINUTILS_BUILD_PATH/Makefile" ]]; then
             *mingw32*)
                 TARGET_OPTIONS="$TARGET_OPTIONS \
                     --disable-gdb \
+                    --disable-gdbserver \
                     --without-zstd"
 
                 CFLAGS="$CFLAGS \
