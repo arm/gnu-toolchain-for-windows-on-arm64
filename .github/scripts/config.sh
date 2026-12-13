@@ -15,6 +15,13 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
             | cut -d. -f1)
     fi
     NUM_CORES=$(sysctl -n hw.ncpu)
+elif [[ "$OSTYPE" == "cygwin"* ]]; then
+    KERNEL_NAME=$(uname -s)
+    if [[ "$KERNEL_NAME" == *"ARM64" ]]; then
+        SYSTEM_TRIPLE=aarch64-w64-mingw32
+    else
+        SYSTEM_TRIPLE=$PROCESSOR-w64-mingw32
+    fi
 elif [[ -f /etc/os-release ]]; then
     # Linux distributions
     if command -v gcc &> /dev/null; then
