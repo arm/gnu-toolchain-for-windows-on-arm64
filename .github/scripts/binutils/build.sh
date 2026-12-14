@@ -34,6 +34,10 @@ if [[ "$RUN_CONFIG" = 1 ]] || [[ ! -f "$BINUTILS_BUILD_PATH/Makefile" ]]; then
         esac
 
         case "$HOST" in
+            *apple*)
+                CFLAGS="$CFLAGS \
+                    -Wno-error=sign-compare"
+                ;;
             *mingw32*)
                 TARGET_OPTIONS="$TARGET_OPTIONS \
                     --disable-gdb \
@@ -41,6 +45,7 @@ if [[ "$RUN_CONFIG" = 1 ]] || [[ ! -f "$BINUTILS_BUILD_PATH/Makefile" ]]; then
 
                 CFLAGS="$CFLAGS \
                     -I$INSTALL_PATH/zlib/$TARGET/include \
+                    -Wno-error=sign-compare \
                     -Wno-error=unused-variable"
 
                 LDFLAGS="$LDFLAGS $INSTALL_PATH/zlib/$TARGET/lib/libz-static.a"
