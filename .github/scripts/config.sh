@@ -43,14 +43,6 @@ CYGWIN_BRANCH=${CYGWIN_BRANCH:-master}
 COCOM_REPO=${COCOM_REPO:-git://git.code.sf.net/p/cocom/git}
 COCOM_BRANCH=${COCOM_BRANCH:-master}
 
-# Baseline branches used for rebase when REBASE_SOURCES=1.
-BINUTILS_BASE_BRANCH=woarm64
-GCC_BASE_BRANCH=woarm64
-MINGW_BASE_BRANCH=woarm64
-CYGWIN_BASE_BRANCH=main
-CYGWIN_PACKAGES_BASE_BRANCH=main
-COCOM_BASE_BRANCH=master
-
 ARCH=${ARCH:-aarch64}
 PLATFORM=${PLATFORM:-w64-mingw32}
 if [[ "$PLATFORM" =~ (mingw|cygwin) ]]; then
