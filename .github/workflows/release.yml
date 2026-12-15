@@ -7,6 +7,7 @@ env:
   UPSTREAM_VALIDATION: 1
   INSTALL_PATH: ${{ github.workspace }}/install
   PACK_TOOLCHAIN: 1
+  DELETE_BUILD: 1
 
   SOURCE_PATH: ${{ github.workspace }}/code
   BUILD_PATH: ${{ github.workspace }}/build
@@ -37,9 +38,14 @@ jobs:
       matrix:
         include:
           - host: aarch64-unknown-linux-gnu
+            target: aarch64-w64-mingw32
             runner: ubuntu-24.04-arm
-          - host: arm64-apple-darwin
-            runner: macos-latest
+          - host: arm64-apple-darwin25
+            target: aarch64-w64-mingw32
+            runner: macos-26
+          - host: aarch64-w64-mingw32
+            target: aarch64-w64-mingw32
+            runner: ubuntu-24.04-arm
 
     runs-on: ${{ matrix.runner }}
 
@@ -47,16 +53,35 @@ jobs:
       BINUTILS_HEAD: ${{ needs.repository-head.outputs.binutils-head }}
       GCC_HEAD: ${{ needs.repository-head.outputs.gcc-head }}
       MINGW_HEAD: ${{ needs.repository-head.outputs.mingw-head }}
-      TOOLCHAIN_ARTIFACT_NAME: aarch64-w64-mingw32-${{ matrix.host }}
-      TOOLCHAIN_PACKAGE_NAME: aarch64-w64-mingw32-${{ matrix.host }}.tar.gz
+      ZLIB_REPO: madler/zlib
+      ZLIB_BRANCH: 'v1.3.1'
+      HOST: ${{ matrix.host }}
+      TOOLCHAIN_ARTIFACT_NAME: ${{ matrix.host == 'aarch64-w64-mingw32' &&
+          matrix.target ||
+          format('{0}-{1}', matrix.target, matrix.host) }}
+      TOOLCHAIN_PACKAGE_NAME: ${{ matrix.host == 'aarch64-w64-mingw32' &&
+          format('{0}.zip', matrix.target) ||
+          format('{0}-{1}.tar.gz', matrix.target, matrix.host) }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Checkout zlib
+        if: ${{ matrix.host == 'aarch64-w64-mingw32' }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.ZLIB_REPO }}
+          ref: ${{ env.ZLIB_BRANCH }}
+          path: ${{ env.SOURCE_PATH }}/zlib
+
       - name: Run Build
+        env:
+          BUILD_TOOLCHAIN_FLAGS: ${{ matrix.host == 'aarch64-w64-mingw32' &&
+            '--native-toolchain' ||
+            '' }}
         run: |
-          ./build.sh
+          ./build.sh $BUILD_TOOLCHAIN_FLAGS
 
       - name: Pack toolchain
         run: |
@@ -69,7 +94,63 @@ jobs:
           path: ${{ env.ARTIFACT_PATH }}/${{ env.TOOLCHAIN_PACKAGE_NAME }}
           retention-days: 3
 
-  build-tests:
+  execute-tests:
+    if: ${{ !cancelled() }}
+    needs: [build-toolchain]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-w64-mingw32
+
+    runs-on: windows-11-arm
+
+    env:
+      TOOLCHAIN_ARTIFACT_NAME: ${{ matrix.target }}
+      TOOLCHAIN_PACKAGE_NAME: ${{ matrix.target }}.zip
+      TOOLCHAIN_PATH: ${{ github.workspace }}/install/${{ matrix.target }}/${{ matrix.target }}-ucrt
+      TESTS_BUILD: aarch64-w64-mingw32
+
+    outputs:
+      aarch64-w64-mingw32: ${{ steps.test-result.outputs.aarch64-w64-mingw32 }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          path: ${{ github.workspace }}
+
+      - name: Download ${{ env.TOOLCHAIN_PACKAGE_NAME }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.TOOLCHAIN_ARTIFACT_NAME }}
+          path: ${{ env.ARTIFACT_PATH }}
+
+      - name: Install unzip
+        run: choco install unzip -y
+
+      - name: Unpack toolchain
+        shell: bash
+        run: |
+          .github/scripts/toolchain/unpack.sh
+
+      - name: Build toolchain tests
+        shell: cmd
+        run: |
+          .github/scripts/tests/build.cmd
+
+      - name: Execute tests
+        shell: cmd
+        run: |
+          .github/scripts/tests/execute-tests.cmd
+
+      - name: Publish test results
+        id: test-result
+        shell: bash
+        run: |
+          .github/scripts/tests/test-result.sh
+
+  build-tests-cross-toolchain:
     if: ${{ !cancelled() }}
     needs: [build-toolchain]
     strategy:
@@ -78,8 +159,8 @@ jobs:
         include:
           - host: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
-          - host: arm64-apple-darwin
-            runner: macos-latest
+          - host: arm64-apple-darwin25
+            runner: macos-26
 
     runs-on: ${{ matrix.runner }}
 
@@ -120,16 +201,16 @@ jobs:
           path: ${{ env.ARTIFACT_PATH }}/${{ env.TESTS_PACKAGE_NAME }}
           retention-days: 3
 
-  execute-tests:
+  execute-tests-cross-toolchain:
     if: ${{ !cancelled() }}
-    needs: [build-tests]
+    needs: [build-tests-cross-toolchain]
 
     strategy:
       fail-fast: false
       matrix:
         include:
           - build: aarch64-unknown-linux-gnu
-          - build: arm64-apple-darwin
+          - build: arm64-apple-darwin25
 
     runs-on: windows-11-arm
 
@@ -140,7 +221,7 @@ jobs:
 
     outputs:
       aarch64-unknown-linux-gnu: ${{ steps.test-result.outputs.aarch64-unknown-linux-gnu }}
-      arm64-apple-darwin: ${{ steps.test-result.outputs.arm64-apple-darwin }}
+      arm64-apple-darwin25: ${{ steps.test-result.outputs.arm64-apple-darwin25 }}
 
     steps:
       - name: Checkout repository
@@ -170,7 +251,7 @@ jobs:
 
   create-release:
     if: ${{ !cancelled() }}
-    needs: [repository-head, execute-tests]
+    needs: [repository-head, execute-tests, execute-tests-cross-toolchain]
     runs-on: ubuntu-24.04-arm
 
     env:
@@ -185,19 +266,27 @@ jobs:
         with:
           path: ${{ github.workspace }}
 
+      - name: Download aarch64-w64-mingw32.zip
+        if: needs.execute-tests.outputs.aarch64-w64-mingw32 == 'passed'
+        uses: actions/download-artifact@v4
+        with:
+          name: aarch64-w64-mingw32
+          path: ${{ env.ARTIFACT_PATH }}
+        continue-on-error: true
+
       - name: Download aarch64-w64-mingw32-aarch64-unknown-linux-gnu.tar.gz
-        if: needs.execute-tests.outputs.aarch64-unknown-linux-gnu == 'passed'
+        if: needs.execute-tests-cross-toolchain.outputs.aarch64-unknown-linux-gnu == 'passed'
         uses: actions/download-artifact@v4
         with:
           name: aarch64-w64-mingw32-aarch64-unknown-linux-gnu
           path: ${{ env.ARTIFACT_PATH }}
         continue-on-error: true
 
-      - name: Download aarch64-w64-mingw32-arm64-apple-darwin.tar.gz
-        if: always() && needs.execute-tests.outputs.arm64-apple-darwin == 'passed'
+      - name: Download aarch64-w64-mingw32-arm64-apple-darwin25.tar.gz
+        if: always() && needs.execute-tests-cross-toolchain.outputs.arm64-apple-darwin25 == 'passed'
         uses: actions/download-artifact@v4
         with:
-          name: aarch64-w64-mingw32-arm64-apple-darwin
+          name: aarch64-w64-mingw32-arm64-apple-darwin25
           path: ${{ env.ARTIFACT_PATH }}
         continue-on-error: true
 
